@@ -1,6 +1,6 @@
 /* Zoo Topple offline helper: keeps a copy of every game file on the phone so it plays without internet.
    build.py fills in the version and the file list. */
-const CACHE = 'zoo-topple-5d5286fdef';
+const CACHE = 'zoo-topple-875ce7d779';
 const FILES = ['./', 'index.html','manifest.webmanifest','lib/matter.min.js','fonts/fredoka-latin.woff2','voice.mp3','voice.json','icons/icon-192.png','icons/icon-512.png','icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

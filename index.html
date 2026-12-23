@@ -45,6 +45,8 @@ h2{margin:0;font-size:clamp(28px,4.5vw,44px);line-height:1.05;font-weight:700}
 .top>*{pointer-events:auto}
 .ico{width:56px;height:56px;border-radius:50%;background:#fff;display:grid;place-items:center;box-shadow:0 5px 0 rgba(0,0,0,.2);flex:none}
 .ico svg{width:30px;height:30px}
+.grp{display:flex;gap:10px;flex:none}
+#bView[hidden]{display:none}
 .chip{background:#fff;border-radius:999px;padding:6px 16px;font-weight:600;font-size:clamp(15px,2vw,20px);box-shadow:0 5px 0 rgba(0,0,0,.2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .worlds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:14px;width:100%;max-width:1120px}
 .wcard{border-radius:24px;overflow:hidden;background:#fff;box-shadow:0 8px 0 rgba(0,0,0,.2);text-align:left;display:flex;flex-direction:column}
@@ -139,7 +141,7 @@ body[data-s=menu] .cap{top:auto;bottom:18px}
 
 <div id="hud">
   <div class="top">
-    <button class="ico" id="bPause" aria-label="Pause"></button>
+    <span class="grp"><button class="ico" id="bPause" aria-label="Pause"></button><button class="ico" id="bView" aria-label="Reset the camera" title="Reset the camera (double-tap or 0)" hidden></button></span>
     <span class="chip" id="lvName"></span>
     <span class="chip goal" id="goal"></span>
     <span class="chip" id="scoreChip">0</span>
@@ -486,10 +488,14 @@ function initGame(){
   const engine=M.Engine.create({enableSleeping:true,positionIterations:10,velocityIterations:8});
   T={M,cv,ctx:cv.getContext('2d'),engine,world:engine.world,bg:document.createElement('canvas'),w:0,l:1,state:'menu',
     blocks:[],stars:[],rocks:[],balloons:[],things:[],booms:[],beasts:[],proj:[],parts:[],fx:[],rm:[],line:[],shot:0,cur:0,par:1,score:0,uses:0,flyT:0,still:0,busy:0,live:false,
-    drag:null,glide:0,splash:false,splashAt:null,shake:0,acc:0,last:0,dpr:1,sc:1,ox:0,oy:0,hinted:new Set(),hitT:0,failT:0,winT:0};
+    drag:null,glide:0,splash:false,splashAt:null,shake:0,acc:0,last:0,dpr:1,sc:1,ox:0,oy:0,hinted:new Set(),hitT:0,failT:0,winT:0,
+    cam:{z:1,x:TW/2,y:TH/2,user:null,hold:0},vs:1,vx:0,vy:0};
   M.Events.on(engine,'collisionStart',onHit);
   cv.addEventListener('pointerdown',pDown);cv.addEventListener('pointermove',pMove);
   cv.addEventListener('pointerup',pUp);cv.addEventListener('pointercancel',pUp);
+  cv.addEventListener('wheel',e=>{if(!canLook())return;e.preventDefault();const dy=e.deltaY*(e.deltaMode===1?30:1);zoomAt(e.clientX,e.clientY,T.cam.z*Math.exp(-dy*.002),toW(e))},{passive:false});
+  /* stop iPhone Safari zooming the whole page on a pinch */
+  for(const ev of['gesturestart','gesturechange'])document.addEventListener(ev,e=>e.preventDefault());
   addEventListener('resize',resize);resize();
   requestAnimationFrame(loop);
 }
@@ -498,8 +504,58 @@ function resize(){
   T.cw=cv.clientWidth;T.ch=cv.clientHeight;T.cd=devicePixelRatio;
   cv.width=Math.round(w*d);cv.height=Math.round(h*d);T.dpr=d;
   T.sc=Math.min(w/TW,h/(TH-40));T.ox=(w-TW*T.sc)/2;T.oy=h-TH*T.sc;
+  camClamp(T.cam);if(T.cam.user)camClamp(T.cam.user);camApply();
   renderBG();
 }
+/* ---------- camera ----------
+   zoom 1 shows the whole level (the old fixed view). The automatic camera shows the whole level when a level starts,
+   then glides in as close as it can while keeping every star, balloon and gem in view, widens to keep a flying animal
+   in view, and shows the whole level again at the end. Pinch, the mouse wheel or the + - 0 keys take over until the
+   next launch, a double-tap or the reset button. */
+const ZMAX=3;
+function camClamp(c){
+  c.z=clamp(c.z,1,ZMAX);const w=T.cw||innerWidth,h=T.ch||innerHeight,S=T.sc*c.z,hw=w/2/S,hh=h/2/S;
+  const L=-T.ox/T.sc+hw,R=(w-T.ox)/T.sc-hw,U=-T.oy/T.sc+hh,B=(h-T.oy)/T.sc-hh;
+  c.x=clamp(c.x,Math.min(L,R),Math.max(L,R));c.y=clamp(c.y,Math.min(U,B),Math.max(U,B));return c;
+}
+function camApply(){const c=T.cam,w=T.cw||innerWidth,h=T.ch||innerHeight;T.vs=T.sc*c.z;T.vx=w/2-c.x*T.vs;T.vy=h/2-c.y*T.vs}
+const camWhole=()=>camClamp({z:1,x:0,y:0});
+function camTarget(){
+  const st=T.state;if(T.cam.hold>0||st==='done'||(st==='wait'&&T.got>=T.stars.length))return camWhole();
+  let x0=0,x1=AX+150,y0=AY-200,y1=TH;
+  const add=(x,y,p)=>{x0=Math.min(x0,x-p);x1=Math.max(x1,x+p);y0=Math.min(y0,y-p);y1=Math.max(y1,y+p)};
+  for(const s of T.stars)if(!s.plugin.got)add(s.position.x,s.position.y,(s.plugin.r||22)+70);
+  for(const b of T.balloons)if(!b.plugin.popped)add(b.position.x,b.position.y,80);
+  for(const t of T.things)if(t.plugin.t==='gem'&&!t.plugin.got)add(t.position.x,t.position.y,70);
+  for(const b of T.beasts){add(b.position.x,b.position.y,130);add(b.position.x+b.velocity.x*14,b.position.y+b.velocity.y*14,90)}
+  if(T.intro&&T.intro.t>0){const g=introTarget(T.intro.f);if(g)add(g.x,g.y-60,120)}
+  /* only zoom in on smaller screens: aim for things at least about this big, never more than 1.6x */
+  const w=T.cw||innerWidth,h=T.ch||innerHeight,cap=clamp(.72/T.sc,1,1.6);
+  return camClamp({z:Math.min(cap,w/(T.sc*(x1-x0)),h/(T.sc*(y1-y0))),x:(x0+x1)/2,y:(y0+y1)/2});
+}
+function camUpdate(dt){
+  const c=T.cam,inLevel=document.body.dataset.s==='play'||T.state==='done'||T.state==='paused';
+  if(!inLevel){Object.assign(c,camWhole());c.user=null}
+  else if(!(pinch||T.state==='drag'||T.state==='paused')){
+    if(c.hold>0)c.hold-=dt;
+    const t=c.user||camTarget(),k=c.user?1:1-Math.exp(-dt/420);
+    c.z+=(t.z-c.z)*k;c.x+=(t.x-c.x)*k;c.y+=(t.y-c.y)*k;camClamp(c);
+  }
+  camApply();
+  const vb=$('#bView');if(vb&&vb.hidden!==!c.user)vb.hidden=!c.user;
+}
+/* zoom to z while keeping the world point wp under the screen point (sx,sy); this also pans */
+function zoomAt(sx,sy,z,wp){
+  const r=T.cv.getBoundingClientRect(),S=T.sc*clamp(z,1,ZMAX);
+  const u=camClamp({z,x:wp.x-(sx-r.left-T.cw/2)/S,y:wp.y-(sy-r.top-T.ch/2)/S});
+  T.cam.user=u;T.cam.z=u.z;T.cam.x=u.x;T.cam.y=u.y;camApply();
+}
+const canLook=()=>document.body.dataset.s==='play'&&T.state!=='paused'&&T.state!=='done';
+function resetView(){if(T.cam.user){T.cam.user=null;sfx.tap()}}
+const PTRS=new Map();let pinch=null,lastTap=null;
+function pinchInfo(){const [a,b]=[...PTRS.values()];return{d:Math.hypot(a.x-b.x,a.y-b.y)||1,mx:(a.x+b.x)/2,my:(a.y+b.y)/2}}
+function startPinch(){const i=pinchInfo();pinch={d0:i.d,z0:T.cam.z,wp:toW({clientX:i.mx,clientY:i.my})}}
+function movePinch(){const i=pinchInfo();zoomAt(i.mx,i.my,pinch.z0*i.d/pinch.d0,pinch.wp)}
 function blkBody(p){
   const M=T.M,m=MAT[p.m],o={density:m.dens,friction:m.fric,frictionStatic:m.fric>.3?1:.1,restitution:m.rest||.03};
   const b=p.sh==='tri'?M.Bodies.fromVertices(p.x,p.y,[[{x:0,y:-p.h*2/3},{x:p.w/2,y:p.h/3},{x:-p.w/2,y:p.h/3}]],o)
@@ -559,10 +615,12 @@ function startLevel(w,l){
   $('#lvName').textContent=`${WORLDS[w].name} · ${l}`;updScore();
   $('#goal').textContent=`★★★ with ${T.par} ${T.par===1?'animal':'animals'}`;T.idle=0;
   setScreen(null);document.body.dataset.s='play';
+  /* camera: start on the whole level, then glide in (longer when an arrow is pointing out something new) */
+  PTRS.clear();pinch=null;Object.assign(T.cam,camWhole(),{user:null,hold:1300});
   if(musW!==w){musW=w}music(S.music);
   const a=curAnimal(),nf=INTRO.filter(f=>D.used.includes(f)&&!S.seen.includes('f_'+f));
   if(l===1&&w===0&&!T.hinted.has('pull')){T.hinted.add('pull');speak('pull')}
-  else if(nf.length){const f=nf[0];S.seen.push('f_'+f);save();speak('n_'+f);T.intro={f,t:420}}
+  else if(nf.length){const f=nf[0];S.seen.push('f_'+f);save();speak('n_'+f);T.intro={f,t:420};T.cam.hold=2600}
   else if(a&&!T.hinted.has(a)){T.hinted.add(a);speak('a_'+a)}
 }
 const endless=()=>S.mode==='easy';
@@ -575,15 +633,22 @@ function updScore(){$('#scoreChip').textContent=T.score.toLocaleString()}
 function addScore(v,x,y){T.score+=v;updScore();T.fx.push({t:'text',s:'+'+v,x,y,a:0,small:1})}
 
 /* ---------- input ---------- */
-function toW(e){const r=T.cv.getBoundingClientRect();return{x:(e.clientX-r.left-T.ox)/T.sc,y:(e.clientY-r.top-T.oy)/T.sc}}
+function toW(e){const r=T.cv.getBoundingClientRect();return{x:(e.clientX-r.left-T.vx)/T.vs,y:(e.clientY-r.top-T.vy)/T.vs}}
 function clampP(p){let dx=p.x-AX,dy=p.y-AY;const d=Math.hypot(dx,dy);if(d>MAXP){dx*=MAXP/d;dy*=MAXP/d}return{x:AX+dx,y:AY+dy}}
 const QN=3,QR=25,qpos=j=>({x:34+j*56,y:TG-QR});
 function pDown(e){
-  if(document.body.dataset.s!=='play')return;actx();const p=toW(e);
+  if(document.body.dataset.s!=='play')return;
+  /* a second finger turns the touch into a pinch: drop any pull-back that the first finger started */
+  if(e.pointerType==='touch'){PTRS.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(PTRS.size>=2){if(T.state==='drag'){T.state='aim';T.drag=null}if(!pinch&&PTRS.size===2&&canLook())startPinch();return}}
+  actx();const p=toW(e);
   if(T.state==='aim'){
     const ws=waiting();
     for(let j=0;j<Math.min(QN,ws.length);j++){const q=qpos(j);if(Math.hypot(p.x-q.x,p.y-q.y)<34){swapWaiting(j);return}}
-    if(Math.hypot(p.x-AX,p.y-AY)<150||p.x<AX+60){T.state='drag';T.drag=clampP(p);T.lastStr=0;try{T.cv.setPointerCapture(e.pointerId)}catch(_){}}
+    if(Math.hypot(p.x-AX,p.y-AY)<150||p.x<AX+60){T.state='drag';T.drag=clampP(p);T.lastStr=0;try{T.cv.setPointerCapture(e.pointerId)}catch(_){}return}
+    /* double-tap empty space: back to the automatic camera */
+    const now=performance.now();
+    if(lastTap&&now-lastTap.t<350&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<40){lastTap=null;resetView()}else lastTap={t:now,x:e.clientX,y:e.clientY};
   }else if(T.state==='fly'&&T.uses>0&&T.beasts[0]){usePower()}
 }
 function swapWaiting(j){
@@ -591,8 +656,12 @@ function swapWaiting(j){
   [T.line[c],T.line[i]]=[T.line[i],T.line[c]];sfx.tap();
   const a=curAnimal();CALL[a]&&CALL[a]();speak('a_'+a);T.hinted.add(a);
 }
-function pMove(e){if(T.state==='drag'){T.drag=clampP(toW(e));const s=Math.round(Math.hypot(T.drag.x-AX,T.drag.y-AY)/40);if(s!==T.lastStr){T.lastStr=s;if(s>0)sfx.stretch()}}}
-function pUp(){
+function pMove(e){
+  if(PTRS.has(e.pointerId))PTRS.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch){if(PTRS.size>=2)movePinch();return}
+  if(T.state==='drag'){T.drag=clampP(toW(e));const s=Math.round(Math.hypot(T.drag.x-AX,T.drag.y-AY)/40);if(s!==T.lastStr){T.lastStr=s;if(s>0)sfx.stretch()}}}
+function pUp(e){
+  if(e&&e.pointerId!=null&&PTRS.delete(e.pointerId)&&pinch){if(PTRS.size<2)pinch=null;return}
   if(T.state!=='drag')return;const d=T.drag;
   if(Math.hypot(d.x-AX,d.y-AY)<22){T.state='aim';T.drag=null;return}
   const a=ZK[curAnimal()],M=T.M;
@@ -600,7 +669,7 @@ function pUp(){
   b.plugin={t:'beast',k:a.k};M.Composite.add(T.world,b);
   M.Body.setVelocity(b,{x:(AX-d.x)*PK,y:(AY-d.y)*PK});
   Object.assign(T,{beasts:[b],state:'fly',uses:a.k==='kangaroo'?2:1,flyT:0,still:0,drag:null,glide:0,splash:false});
-  T.shot++;T.combo=0;T.chain=0;sfx.launch();CALL[a.k]();
+  T.shot++;T.combo=0;T.chain=0;T.cam.user=null;sfx.launch();CALL[a.k]();
 }
 /* keyboard: arrows aim (up/down = angle, left/right = power), Enter launches, Space uses the power */
 const KB={a:.6,p:110};
@@ -611,6 +680,8 @@ addEventListener('keydown',e=>{
   if(arrows[e.key]&&(T.state==='aim'||T.state==='drag')){e.preventDefault();actx();KB.a=clamp(KB.a+arrows[e.key][0],-.6,1.4);KB.p=clamp(KB.p+arrows[e.key][1],30,MAXP);kbAim();return}
   if(e.key==='Enter'&&(T.state==='aim'||T.state==='drag')){e.preventDefault();actx();if(T.state==='aim')kbAim();pUp();return}
   if(e.key===' '&&T.state==='fly'&&T.uses>0){e.preventDefault();usePower()}
+  else if((e.key==='+'||e.key==='='||e.key==='-')&&canLook()){const r=T.cv.getBoundingClientRect(),sx=r.left+T.cw/2,sy=r.top+T.ch/2;zoomAt(sx,sy,T.cam.z*(e.key==='-'?1/1.25:1.25),toW({clientX:sx,clientY:sy}))}
+  else if(e.key==='0')resetView();
   else if(e.key==='Escape'||e.key==='p')pause();
   else if(e.key==='r')startLevel(T.w,T.l);
 });
@@ -831,7 +902,10 @@ function renderBG(){
   if(!T)return;const W=WORLDS[T.w],c=T.bg,x=c.getContext('2d'),d=T.dpr;
   c.width=T.cv.width;c.height=T.cv.height;x.setTransform(d,0,0,d,0,0);
   const w=c.width/d,h=c.height/d,g=x.createLinearGradient(0,0,0,h);g.addColorStop(0,W.sky[0]);g.addColorStop(1,W.sky[1]);x.fillStyle=g;x.fillRect(0,0,w,h);
-  x.setTransform(d*T.sc,0,0,d*T.sc,d*T.ox,d*T.oy);
+}
+/* hills, trees and ground are drawn every frame through the camera (the sky above stays fixed) */
+function drawScenery(x){
+  const W=WORLDS[T.w];
   DECO[W.deco](x);
   x.fillStyle=W.ground;x.fillRect(-5000,TG,12000,26);x.fillStyle=W.dirt;x.fillRect(-5000,TG+26,12000,5000);
   x.fillStyle=shade(W.dirt,-16);for(let i=-1400;i<3000;i+=130){x.beginPath();x.ellipse(i+((i*3)%50),TG+70+((i*7)%40),16,7,0,0,7);x.fill()}
@@ -931,15 +1005,23 @@ function loop(ts){
   if(!T.last)T.last=ts;const dt=Math.min(100,ts-T.last);T.last=ts;
   const playing=document.body.dataset.s==='play'&&T.state!=='paused';
   if(playing){T.acc+=dt;let n=0;while(T.acc>=16.667&&n<4){T.M.Engine.update(T.engine,16.667);T.acc-=16.667;n++;step()}if(n===4)T.acc=0}
+  camUpdate(dt);
   draw(ts);
 }
 function draw(now){
-  const {ctx,cv}=T,d=T.dpr;
+  const {ctx,cv}=T,d=T.dpr,cw=T.cw||innerWidth,ch=T.ch||innerHeight;
   ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(T.bg,0,0);
   const sx=T.shake?(Math.random()-.5)*T.shake:0,sy=T.shake?(Math.random()-.5)*T.shake:0;
-  ctx.setTransform(d*T.sc,0,0,d*T.sc,d*(T.ox+sx),d*(T.oy+sy));
+  const view=()=>ctx.setTransform(d*T.vs,0,0,d*T.vs,d*(T.vx+sx),d*(T.vy+sy));
+  view();drawScenery(ctx);
   const C=(x,y,r,f)=>{ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=f;ctx.fill()};
-  if(WORLDS[T.w].deco!=='jungle')for(const [bx,by,s] of[[200,140,1],[900,90,1.2],[1350,250,.8]]){const x=((bx+now*.01*s)%2600)-500;ctx.globalAlpha=.9;C(x,by,30*s,'#fff');C(x+38*s,by-14*s,36*s,'#fff');C(x+80*s,by,28*s,'#fff');ctx.fillStyle='#fff';ctx.fillRect(x,by,80*s,28*s);ctx.globalAlpha=1}
+  /* drifting clouds move half as much as the camera, which gives a little depth when it zooms */
+  if(WORLDS[T.w].deco!=='jungle'){
+    const c=T.cam,f=camWhole(),pz=1+(c.z-1)*.5,ps=T.sc*pz,px=f.x+(c.x-f.x)*.5,py=f.y+(c.y-f.y)*.5;
+    ctx.setTransform(d*ps,0,0,d*ps,d*(cw/2-px*ps),d*(ch/2-py*ps));
+    for(const [bx,by,s] of[[200,140,1],[900,90,1.2],[1350,250,.8]]){const x=((bx+now*.01*s)%2600)-500;ctx.globalAlpha=.9;C(x,by,30*s,'#fff');C(x+38*s,by-14*s,36*s,'#fff');C(x+80*s,by,28*s,'#fff');ctx.fillStyle='#fff';ctx.fillRect(x,by,80*s,28*s);ctx.globalAlpha=1}
+    view();
+  }
   const inLevel=document.body.dataset.s==='play'||T.state==='done'||T.state==='paused';
   if(!inLevel)return;
   const showA=T.state==='aim'||T.state==='drag',ca=curAnimal(),za=ca&&ZK[ca],pos=T.state==='drag'?T.drag:{x:AX,y:AY};
@@ -971,7 +1053,6 @@ function draw(now){
   if(T.state==='aim'&&T.shot===0&&za){const bob=Math.sin(now/250)*6;ctx.fillStyle='#fff';ctx.strokeStyle=INK;ctx.lineWidth=6;ctx.lineJoin='round';ctx.font="700 30px Fredoka,sans-serif";ctx.textAlign='center';ctx.strokeText('Pull back!',AX,AY-74+bob);ctx.fillText('Pull back!',AX,AY-74+bob)}
   /* a bouncing arrow points at something new the first time it shows up */
   if(T.intro&&T.intro.t>0){const tg=introTarget(T.intro.f);if(tg){const y=tg.y-70-Math.abs(Math.sin(now/200))*18;ctx.globalAlpha=Math.min(1,T.intro.t/40);ctx.fillStyle='#fff';ctx.strokeStyle=INK;ctx.lineWidth=5;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(tg.x,y+30);ctx.lineTo(tg.x-22,y);ctx.lineTo(tg.x-9,y);ctx.lineTo(tg.x-9,y-26);ctx.lineTo(tg.x+9,y-26);ctx.lineTo(tg.x+9,y);ctx.lineTo(tg.x+22,y);ctx.closePath();ctx.fill();ctx.stroke();ctx.globalAlpha=1}}
-  if(T.state==='fly'&&T.uses>0&&T.flyT<150){ctx.globalAlpha=.6+.4*Math.sin(now/120);ctx.fillStyle='#fff';ctx.strokeStyle=INK;ctx.lineWidth=6;ctx.font="700 26px Fredoka,sans-serif";ctx.textAlign='center';ctx.strokeText('Tap for power!',800,60);ctx.fillText('Tap for power!',800,60);ctx.globalAlpha=1}
   for(const p of T.parts){ctx.globalAlpha=Math.min(1,p.life/20);ctx.fillStyle=p.c;if(p.round)C(p.x,p.y,p.s,p.c);else{ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.r);ctx.fillRect(-p.s/2,-p.s/2,p.s,p.s*.6);ctx.restore()}}
   ctx.globalAlpha=1;
   for(const f of T.fx){
@@ -982,6 +1063,8 @@ function draw(now){
     else if(f.t==='spark'||f.t==='poof'){ctx.globalAlpha=Math.max(0,1-k/45);for(let i=0;i<8;i++){const an=i*Math.PI/4,x=f.x+Math.cos(an)*k*3,y=f.y+Math.sin(an)*k*3;if(f.t==='spark'){ctx.save();ctx.translate(x,y);ctx.scale(.5,.5);ctx.fillStyle='#ffd23f';ctx.fill(STARP);ctx.restore()}else C(x,y,14+k*.3,'#fff')}}
     ctx.globalAlpha=1;
   }
+  /* on-screen text that should not move or grow with the camera */
+  if(T.state==='fly'&&T.uses>0&&T.flyT<150){ctx.setTransform(d,0,0,d,0,0);const fs=Math.round(clamp(cw*.03,18,28));ctx.globalAlpha=.6+.4*Math.sin(now/120);ctx.fillStyle='#fff';ctx.strokeStyle=INK;ctx.lineWidth=fs/4.5;ctx.lineJoin='round';ctx.font=`700 ${fs}px Fredoka,sans-serif`;ctx.textAlign='center';ctx.strokeText('Tap for power!',cw/2,96);ctx.fillText('Tap for power!',cw/2,96);ctx.globalAlpha=1}
 }
 
 /* ================= menus ================= */
@@ -1040,6 +1123,7 @@ function resume(){T.state=T.prev||'aim';T.last=0;setScreen(null);document.body.d
 /* ---------- wiring ---------- */
 $$('[data-back]').forEach(b=>{b.innerHTML=ICON.back;b.addEventListener('click',()=>{sfx.tap();back()})});
 $('#bPause').innerHTML=ICON.pause;
+$('#bView').innerHTML=`<svg viewBox="0 0 48 48" fill="none" stroke="${INK}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 17V8h9M31 8h9v9M40 31v9h-9M17 40H8v-9"/></svg>`;
 $('#who').innerHTML=`<button data-mode="easy"><div class="pair">${animalSvg('brown')}${animalSvg('penguin')}</div><b>Little kids</b><span>Endless animals and a full aiming line. You can't lose.</span></button><button data-mode="classic"><div class="pair">${animalSvg('tiger')}${animalSvg('owl')}</div><b>Everyone else</b><span>A few animals per level, a short aiming line, and up to 3 stars.</span></button><button data-mode="expert"><div class="pair">${animalSvg('rhino')}${animalSvg('porcupine')}</div><b>Expert</b><span>Bigger, tougher towers and only one spare animal.</span></button>`;
 $('#bPlay').addEventListener('click',()=>{actx();sfx.tap();if(!S.mode){go('s-who');speak('who');return}go('s-worlds')});
 $('#who').addEventListener('click',e=>{const b=e.target.closest('[data-mode]');if(!b)return;sfx.tap();S.mode=b.dataset.mode;save();screenStack=['s-title'];setScreen('s-worlds');drawWorlds()});
@@ -1052,6 +1136,7 @@ $('#book').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(
 $('#bAnyway').addEventListener('click',()=>{document.body.dataset.any='1';resize()});
 $('#levels').addEventListener('click',e=>{const b=e.target.closest('[data-l]');if(!b)return;const l=+b.dataset.l;if(l>S.prog[selW]+1){sfx.sad();return}sfx.tap();playLevel(selW,l)});
 $('#bPause').addEventListener('click',()=>{sfx.tap();pause()});
+$('#bView').addEventListener('click',resetView);
 $('#bResume').addEventListener('click',()=>{sfx.tap();resume()});
 $('#bRestart').addEventListener('click',()=>{sfx.tap();startLevel(T.w,T.l)});
 $('#bToLevels').addEventListener('click',()=>{sfx.tap();T.state='menu';document.body.dataset.s='menu';screenStack=['s-title','s-worlds'];selW=T.w;setScreen('s-levels');drawLevels()});
