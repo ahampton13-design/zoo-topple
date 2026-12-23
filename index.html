@@ -495,6 +495,7 @@ function initGame(){
 }
 function resize(){
   if(!T)return;const cv=T.cv,w=cv.clientWidth||innerWidth,h=cv.clientHeight||innerHeight,d=Math.min(2,devicePixelRatio||1);
+  T.cw=cv.clientWidth;T.ch=cv.clientHeight;T.cd=devicePixelRatio;
   cv.width=Math.round(w*d);cv.height=Math.round(h*d);T.dpr=d;
   T.sc=Math.min(w/TW,h/(TH-40));T.ox=(w-TW*T.sc)/2;T.oy=h-TH*T.sc;
   renderBG();
@@ -925,6 +926,8 @@ function drawRock(ctx,b){
 }
 function loop(ts){
   requestAnimationFrame(loop);
+  /* phones often report the old screen size while turning sideways, so check every frame and re-fit to the real size */
+  if(T.cv.clientWidth!==T.cw||T.cv.clientHeight!==T.ch||devicePixelRatio!==T.cd)resize();
   if(!T.last)T.last=ts;const dt=Math.min(100,ts-T.last);T.last=ts;
   const playing=document.body.dataset.s==='play'&&T.state!=='paused';
   if(playing){T.acc+=dt;let n=0;while(T.acc>=16.667&&n<4){T.M.Engine.update(T.engine,16.667);T.acc-=16.667;n++;step()}if(n===4)T.acc=0}
